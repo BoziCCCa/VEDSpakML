@@ -1,0 +1,54 @@
+# HDFS: storage layer.
+# Requires the shared network:  docker network create bigdata   (start.sh does this)
+#
+# Web UI: http://localhost:9870
+
+name: ved-hdfs
+
+services:
+  namenode:
+    image: bde2020/hadoop-namenode:2.0.0-hadoop3.2.1-java8
+    container_name: namenode
+    hostname: namenode
+    environment:
+      - CLUSTER_NAME=ved
+    env_file:
+      - ./hadoop.env
+    ports:
+      - "9870:9870"   # web UI
+      - "9000:9000"   # hdfs://namenode:9000
+    volumes:
+      - hdfs-namenode:/hadoop/dfs/name
+      - ./data:/data  # local ./data folder, used for uploading files to HDFS
+    networks:
+      - bigdata
+
+  datanode:
+    image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
+    container_name: datanode
+    hostname: datanode
+    environment:
+      - SERVICE_PRECONDITION=namenode:9870
+    env_file:
+      - ./hadoop.env
+    # 9866 is the datanode data-transfer port. Exposed so a Spark driver on the
+    # Windows host can read Parquet footers and small samples directly: the
+    # namenode hands back the hostname `datanode`, which the host maps to
+    # 127.0.0.1 via its hosts file.
+    ports:
+      - "9866:9866"
+      - "9864:9864"   # datanode HTTP UI / WebHDFS redirect
+    volumes:
+      - hdfs-datanode:/hadoop/dfs/data
+    depends_on:
+      - namenode
+    networks:
+      - bigdata
+
+volumes:
+  hdfs-namenode:
+  hdfs-datanode:
+
+networks:
+  bigdata:
+    external: true

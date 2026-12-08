@@ -1,0 +1,45 @@
+# Local conda env for the ML project: notebooks and host-side scripts.
+# The driver (PySpark on the Windows host) talks to the Spark + HDFS
+# containers over published ports. pyspark MUST match the cluster
+# image (bde2020/spark-base:3.3.0-hadoop3.3 -> Spark 3.3.0) or jobs
+# will fail with cryptic Py4J errors.
+#
+# Create once (lives at .conda-env/, already .gitignored):
+#   conda env create -p .\.conda-env -f environment.yml
+#
+# Activate (PowerShell):
+#   conda activate .\.conda-env
+#
+# Update after editing this file:
+#   conda env update -p .\.conda-env -f environment.yml --prune
+
+name: ved-ml
+channels:
+  - conda-forge
+dependencies:
+  - python=3.10
+
+  # Cluster-side match: Spark 3.3.0 + Java 8 (bde2020 images use Java 8)
+  - pyspark=3.3.*
+  - openjdk=8.*
+
+  # Driver-side numeric + ML (MLlib leans on numpy on the driver too).
+  # numpy installed via pip: conda-forge's numpy 1.26 on Windows ships OpenBLAS
+  # DLLs that crash inside matplotlib ticker/layout code (same issue hit in the
+  # streaming project). The pip wheel bundles its own BLAS and is reliable.
+  - pandas=2.2.*
+  - scikit-learn
+  - pip
+  - pip:
+    - numpy<2
+    # pyarrow 16+ had Windows ABI issues with pandas string ops; 15 is stable.
+    - pyarrow>=12,<16
+
+  # Notebooks + kernel (VSCode just needs ipykernel; jupyterlab is convenient)
+  - jupyterlab=4.2.*
+  - ipykernel
+
+  # Plots for the results notebook
+  - matplotlib-base=3.8.*
+  - plotly
+  - folium
