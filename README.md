@@ -1,21 +1,21 @@
 # VED-SparkML
 
-End-to-end ML pipeline nad **Vehicle Energy Dataset (VED)**. Dva zadatka:
+End-to-end ML pipeline over the **Vehicle Energy Dataset (VED)**. Two tasks:
 
-- **Zadatak A** — regresija: predikcija ukupne potrošnje goriva po vožnji (`trip_fuel_l`).
-- **Zadatak B** — binarna klasifikacija: predikcija sporog saobraćaja u 60-sekundnom prozoru (`is_slow`).
+- **Task A** — regression: predict total trip fuel consumption (`trip_fuel_l`).
+- **Task B** — binary classification: predict slow traffic in a 60-second window (`is_slow`).
 
-Spark + HDFS stek za trening (MLlib) i lokalni pandas notebook za analizu rezultata.
+Spark + HDFS stack for training (MLlib) and a local pandas notebook for result analysis.
 
-**Izvor podataka**: https://github.com/gsoh/VED
+**Data source**: https://github.com/gsoh/VED
 
-Ovaj projekat kreće od **čistih Parquet tabela** koje je proizveo prvi projekat (`VedSparkBatchAnalysis/spark_app/clean.py`) — dinamičku tabelu (OBD događaji) i statičku tabelu (metapodatke vozila).
+This project starts from the **cleaned Parquet tables** produced by the first project (`VedSparkBatchAnalysis/spark_app/clean.py`) — the dynamic table (OBD events) and the static table (vehicle metadata).
 
 ---
 
-## Statička tabela — `/ved/cleaned/static`
+## Static table — `/ved/cleaned/static`
 
-Jedan red po vozilu. Ukupno **384 vozila**. Posle čišćenja: snake_case imena, prazni stringovi postali `null`, `weight_lb` cast u int.
+One row per vehicle. **384 vehicles** total. After cleaning: snake_case names, empty strings become `null`, `weight_lb` cast to int.
 
 | veh_id | engine_type | vehicle_class | engine_config        | transmission    | drive_wheels | weight_lb |
 |-------:|-------------|---------------|----------------------|-----------------|--------------|----------:|
@@ -30,18 +30,18 @@ Jedan red po vozilu. Ukupno **384 vozila**. Posle čišćenja: snake_case imena,
 | 115    | HEV         | null          | 4-GAS/ELECTRIC 2.5L  | null            | null         | 3500      |
 | 119    | ICE         | null          | 8-DSL 6.7L T/C       | null            | null         | 6500      |
 
-**Kolone**
-- `veh_id` (int) — ključ za join sa dinamičkom tabelom
+**Columns**
+- `veh_id` (int) — join key to the dynamic table
 - `engine_type` — `ICE` (58%), `HEV` (29%), `PHEV` (11%), `EV` (2%)
-- `vehicle_class` — klasa vozila, ~87% null (odbačena iz feature liste)
-- `engine_config`, `transmission`, `drive_wheels` — tehničke karakteristike, često null
-- `weight_lb` — masa vozila u funtama, imputira se medijanom u modelu
+- `vehicle_class` — vehicle class, ~87% null (dropped from the feature list)
+- `engine_config`, `transmission`, `drive_wheels` — technical attributes, often null
+- `weight_lb` — vehicle mass in pounds, median-imputed in the model
 
 ---
 
-## Dinamička tabela — `/ved/cleaned/dynamic`
+## Dynamic table — `/ved/cleaned/dynamic`
 
-Jedan red po OBD događaju, ~1 Hz uzorkovanje. Particionisano po `event_month` u HDFS-u. Prikazan je podskup ključnih kolona (originalna tabela ima **26 kolona** posle derived polja).
+One row per OBD event, ~1 Hz sampling. Partitioned by `event_month` in HDFS. A subset of key columns is shown (the full table has **26 columns** after derived fields).
 
 | veh_id | trip | ts_ms  | lat        | lon         | speed_kmh | maf_g_s | engine_rpm | abs_load_pct | event_month |
 |-------:|-----:|-------:|-----------:|------------:|----------:|--------:|-----------:|-------------:|-------------|
@@ -56,41 +56,41 @@ Jedan red po OBD događaju, ~1 Hz uzorkovanje. Particionisano po `event_month` u
 | 8      | 706  | 8400   | 42.27826   | -83.69880   | 59.0      | 11.66   | 2297       | 78.04        | 2017-11     |
 | 8      | 706  | 10600  | 42.27901   | -83.69890   | 60.0      | 13.39   | 1841       | 49.02        | 2017-11     |
 
-**Preostale kolone u čistoj Parquet tabeli** (ne prikazane iznad zbog širine):
-`day_num`, `oat_c` (spoljašnja temperatura),
+**Remaining columns in the cleaned Parquet table** (not shown above for width):
+`day_num`, `oat_c` (outside air temperature),
 `fuel_rate_l_h`, `ac_power_w`, `heater_power_w`,
 `hv_batt_i_a`, `hv_batt_soc_pct`, `hv_batt_v`,
 `fuel_trim_st_b1/b2`, `fuel_trim_lt_b1/b2`,
 `trip_start_time`, `event_time`, `event_date`, `hour_of_day`.
 
-**Napomene o podacima i modelima**
-- Ključ vožnje je `(veh_id, trip)`. Prikazanih 10 redova su prvih ~11 sekundi vožnje VehId=8 Trip=706.
-- `fuel_rate_l_h` je popunjen na ~3 % redova (praktično neupotrebljivo). Zato gorivo za Zadatak A izvodimo iz `maf_g_s` preko stehiometrije:  `fuel_L/h ≈ maf × 0.332`.
-- `MAF` je popunjen na **80–99 %** redova motorom opremljenih vozila — otud dolazi label za trening.
-- `hv_batt_soc_pct` popunjen samo za HEV/PHEV/EV; nije korišteno kao feature u ovim zadacima.
-- Split train/test/holdout po vožnji je deterministički: `holdout` ako je `week_idx % 4 == 3`, inače `test` ako je `hash(veh_id, trip) % 5 == 0`, inače `train`.
+**Notes on the data and models**
+- The trip key is `(veh_id, trip)`. The 10 rows shown are the first ~11 seconds of VehId=8 Trip=706.
+- `fuel_rate_l_h` is filled on ~3 % of rows (practically unusable). For Task A we therefore derive fuel from `maf_g_s` via stoichiometry:  `fuel_L/h ≈ maf × 0.332`.
+- `MAF` is filled on **80–99 %** of rows for engine-equipped vehicles — that's where the training label comes from.
+- `hv_batt_soc_pct` is populated only for HEV/PHEV/EV; it is not used as a feature in these tasks.
+- Train/test/holdout split by trip is deterministic: `holdout` if `week_idx % 4 == 3`, otherwise `test` if `hash(veh_id, trip) % 5 == 0`, otherwise `train`.
 
 ---
 
-## Pokretanje
+## Running
 
 ```bash
-./start.sh 2                                                           # HDFS + Spark (2 workera)
+./start.sh 2                                                           # HDFS + Spark (2 workers)
 
 # Feature engineering
-MSYS_NO_PATHCONV=1 ./run.sh /app/ml/build_trip_features.py              # Zadatak A tabela
-MSYS_NO_PATHCONV=1 ./run.sh /app/ml/build_window_features.py            # Zadatak B tabela + ref brzine
+MSYS_NO_PATHCONV=1 ./run.sh /app/ml/build_trip_features.py              # Task A table
+MSYS_NO_PATHCONV=1 ./run.sh /app/ml/build_window_features.py            # Task B table + speed reference
 
-# Trening (oba modela, oba zadatka)
+# Training (both models, both tasks)
 MSYS_NO_PATHCONV=1 ./run.sh /app/ml/train.py --task trip_fuel    --model both
 MSYS_NO_PATHCONV=1 ./run.sh /app/ml/train.py --task slow_traffic --model both
 
-# Ocena na holdout-u + what-if scenario za Zadatak B
+# Holdout evaluation + what-if scenario for Task B
 MSYS_NO_PATHCONV=1 ./run.sh /app/ml/predict.py --task trip_fuel    --model both
 MSYS_NO_PATHCONV=1 ./run.sh /app/ml/predict.py --task slow_traffic --model both
 MSYS_NO_PATHCONV=1 ./run.sh /app/ml/scenario.py --model gbt
 
-./stop.sh                                                              # zaustavlja cluster, čuva podatke
+./stop.sh                                                              # stops the cluster, keeps the data
 ```
 
-Analize i grafove pogledati u `notebooks/04_results.ipynb` i interaktivnu mapu u `data/predictions/scenario_map.html`.
+Analysis and charts in `notebooks/04_results.ipynb`, interactive map in `data/predictions/scenario_map.html`.
